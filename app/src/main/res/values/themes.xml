@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Cold-start window theme shown before Compose takes over. windowBackground is
+         the iOS page background so launch doesn't flash a generic Material surface;
+         status/nav bars are transparent for the edge-to-edge Compose UI. -->
+    <style name="Theme.Temper" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/temper_page_bg</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+</resources>
