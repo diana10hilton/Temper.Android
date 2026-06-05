@@ -87,6 +87,9 @@ import com.dianahilton.temper.ui.theme.temperGreenGradient
 import java.time.Instant
 import java.time.ZoneOffset
 import androidx.compose.ui.text.input.KeyboardType
+import android.net.Uri
+import com.dianahilton.temper.ui.components.PhotoSourceChooser
+import com.dianahilton.temper.ui.components.createCameraImageUri
 
 /**
  * The Add/Edit screen, ported from iOS `AddBarView`. New entries (and a
@@ -118,6 +121,22 @@ fun AddBarScreen(
     val launchPicker = {
         pickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
     }
+    // Camera capture (iOS "Take Photo"): hand the system camera app a FileProvider URI
+    // to write into, then feed the result through the same decode path as the gallery
+    // picker. TakePicture delegates to the camera app, so no CAMERA permission is needed.
+    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
+    val cameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { success ->
+        if (success) pendingCameraUri?.let { vm.onPhotosPicked(context, listOf(it)) }
+    }
+    val launchCamera = {
+        val uri = createCameraImageUri(context)
+        pendingCameraUri = uri
+        cameraLauncher.launch(uri)
+    }
+    // Which source the "add photo" affordance opens — iOS shows a Take Photo / Choose
+    // from Library action sheet; this drives the equivalent bottom-sheet chooser.
+    var showPhotoChooser by remember { mutableStateOf(false) }
+    val onAddPhoto = { showPhotoChooser = true }
     val submitAndClose: (AddBarResult?) -> Unit = { result -> result?.let { onSubmit(it); onClose() } }
 
     val dateState = rememberDatePickerState(
@@ -138,9 +157,9 @@ fun AddBarScreen(
         AddBarTopBar(vm = vm, onClose = onClose)
         Box(Modifier.weight(1f).fillMaxWidth()) {
             if (vm.usesWizard) {
-                WizardBody(vm, dateState, launchPicker, onRequirePro, onPrimary = { submitAndClose(vm.primaryAction()) })
+                WizardBody(vm, dateState, onAddPhoto, onRequirePro, onPrimary = { submitAndClose(vm.primaryAction()) })
             } else {
-                SingleScreenBody(vm, dateState, launchPicker, onRequirePro, onSave = { submitAndClose(vm.build()) })
+                SingleScreenBody(vm, dateState, onAddPhoto, onRequirePro, onSave = { submitAndClose(vm.build()) })
             }
             if (vm.showDuplicatePopup) {
                 DuplicatePopup(
@@ -178,7 +197,15 @@ fun AddBarScreen(
             onDismiss = vm::dismissIdentifyResult,
         )
     }
+    if (showPhotoChooser) {
+        PhotoSourceChooser(
+            onTakePhoto = { showPhotoChooser = false; launchCamera() },
+            onChooseLibrary = { showPhotoChooser = false; launchPicker() },
+            onDismiss = { showPhotoChooser = false },
+        )
+    }
 }
+
 
 // ── AI identification review sheet ───────────────────────────────────────────
 
@@ -296,7 +323,7 @@ private fun AddBarTopBar(vm: AddBarViewModel, onClose: () -> Unit) {
 private fun WizardBody(
     vm: AddBarViewModel,
     dateState: androidx.compose.material3.DatePickerState,
-    launchPicker: () -> Unit,
+    onAddPhoto: () -> Unit,
     onRequirePro: () -> Unit,
     onPrimary: () -> Unit,
 ) {
@@ -312,7 +339,7 @@ private fun WizardBody(
             when (vm.step) {
                 0 -> {
                     StepHeader(vm.step, if (vm.saveToTried) "Log a Bar" else "Add to Wishlist")
-                    PhotoSection(vm, launchPicker, onRequirePro)
+                    PhotoSection(vm, onAddPhoto, onRequirePro)
                     TextFormField("Brand (Required)", "e.g. Amedei", vm.brand, vm::updateBrand)
                     TextFormField("Bar Name (Required)", "e.g. Chuao", vm.name, vm::updateName)
                     if (vm.saveToTried) {
@@ -347,7 +374,7 @@ private fun WizardBody(
 private fun SingleScreenBody(
     vm: AddBarViewModel,
     dateState: androidx.compose.material3.DatePickerState,
-    launchPicker: () -> Unit,
+    onAddPhoto: () -> Unit,
     onRequirePro: () -> Unit,
     onSave: () -> Unit,
 ) {
@@ -359,7 +386,7 @@ private fun SingleScreenBody(
             .navigationBarsPadding(),
         verticalArrangement = Arrangement.spacedBy(24.dp),
     ) {
-        PhotoSection(vm, launchPicker, onRequirePro)
+        PhotoSection(vm, onAddPhoto, onRequirePro)
         TextFormField("Brand (Required)", "e.g. Amedei", vm.brand, vm::updateBrand)
         TextFormField("Bar Name (Required)", "e.g. Chuao", vm.name, vm::updateName)
         if (vm.saveToTried) FormField("Rating") { ScoringPanel(vm) }
@@ -469,7 +496,7 @@ private fun TextFormField(
 // ── Photo section ────────────────────────────────────────────────────────────
 
 @Composable
-private fun PhotoSection(vm: AddBarViewModel, launchPicker: () -> Unit, onRequirePro: () -> Unit) {
+private fun PhotoSection(vm: AddBarViewModel, onAddPhoto: () -> Unit, onRequirePro: () -> Unit) {
     val isPro by BillingManager.isPro.collectAsState()
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -483,7 +510,7 @@ private fun PhotoSection(vm: AddBarViewModel, launchPicker: () -> Unit, onRequir
                         .clip(CircleShape)
                         .background(Temper.colors.card)
                         .border(0.5.dp, Temper.colors.green.copy(alpha = 0.35f), CircleShape)
-                        .noRippleClickable(launchPicker)
+                        .noRippleClickable(onAddPhoto)
                         .padding(horizontal = 10.dp, vertical = 5.dp),
                 ) {
                     Text("Add more", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Temper.colors.green)
@@ -515,7 +542,7 @@ private fun PhotoSection(vm: AddBarViewModel, launchPicker: () -> Unit, onRequir
                         }
                     } else Modifier,
                 )
-                .clickable(onClick = launchPicker),
+                .clickable(onClick = onAddPhoto),
             contentAlignment = Alignment.Center,
         ) {
             when {

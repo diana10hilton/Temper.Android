@@ -33,6 +33,7 @@ import coil3.compose.AsyncImage
 import coil3.compose.AsyncImagePainter
 import com.dianahilton.temper.data.model.ChocolateBar
 import com.dianahilton.temper.data.model.ChocolateType
+import com.dianahilton.temper.data.util.PhotoCache
 import com.dianahilton.temper.ui.theme.Temper
 import java.util.Locale
 
@@ -83,7 +84,7 @@ fun BarCardView(
         horizontalArrangement = Arrangement.spacedBy(14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        BarThumbnail(bar.photoURL, bar.type, Modifier.size(88.dp))
+        BarThumbnail(bar.photoURL, bar.photoFileName, bar.type, Modifier.size(88.dp))
         Column(
             Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -131,23 +132,37 @@ fun BarCardView(
  * is a deferred optimization). The type badge sits in the bottom-left corner.
  */
 @Composable
-private fun BarThumbnail(photoURL: String?, type: ChocolateType, modifier: Modifier = Modifier) {
+private fun BarThumbnail(
+    photoURL: String?,
+    photoFileName: String?,
+    type: ChocolateType,
+    modifier: Modifier = Modifier,
+) {
     Box(
         modifier
             .clip(RoundedCornerShape(Temper.radii.card))
             .background(type.thumbGradient()),
         contentAlignment = Alignment.BottomStart,
     ) {
-        if (photoURL != null) {
-            var useFull by remember(photoURL) { mutableStateOf(false) }
-            AsyncImage(
-                model = if (useFull) photoURL else thumbnailURL(photoURL),
+        when {
+            photoURL != null -> {
+                var useFull by remember(photoURL) { mutableStateOf(false) }
+                AsyncImage(
+                    model = if (useFull) photoURL else thumbnailURL(photoURL),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.matchParentSize(),
+                    onState = { state ->
+                        if (state is AsyncImagePainter.State.Error && !useFull) useFull = true
+                    },
+                )
+            }
+            // No cloud URL yet (an offline-saved bar) → render the local cache file.
+            photoFileName != null -> AsyncImage(
+                model = PhotoCache.fileFor(photoFileName),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.matchParentSize(),
-                onState = { state ->
-                    if (state is AsyncImagePainter.State.Error && !useFull) useFull = true
-                },
             )
         }
         // No align modifier → positioned by the Box's BottomStart contentAlignment.

@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.dianahilton.temper.data.auth.AuthRepository
 import com.dianahilton.temper.data.model.ChocolateBar
 import com.dianahilton.temper.data.model.UserProfile
+import com.dianahilton.temper.data.offline.OfflineQueue
 import com.dianahilton.temper.data.repo.BarRepository
 import com.dianahilton.temper.data.repo.BarSaveService
 import com.dianahilton.temper.data.repo.ProfileRepository
@@ -13,11 +14,13 @@ import com.dianahilton.temper.data.repo.WishlistRepository
 import com.dianahilton.temper.data.util.BarStatsCalculator
 import com.dianahilton.temper.ui.addbar.AddBarResult
 import com.dianahilton.temper.data.util.BrandCount
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 
 /** The derived profile-header stats, computed once per load from the user's bars. */
@@ -76,7 +79,12 @@ class HomeViewModel : ViewModel() {
     private val _state = MutableStateFlow(HomeUiState())
     val state: StateFlow<HomeUiState> = _state.asStateFlow()
 
-    init { load() }
+    init {
+        load()
+        // When the offline queue drains queued writes, reload so the UI picks up the
+        // server-confirmed bars (remoteIds, photo URLs). drop(1) skips the seed emission.
+        viewModelScope.launch { OfflineQueue.lastSyncAt.drop(1).collect { load() } }
+    }
 
     fun load() {
         val userId = AuthRepository.currentUserId()
@@ -101,14 +109,17 @@ class HomeViewModel : ViewModel() {
 
                     val email = AuthRepository.currentUserEmail()
                     val profile = profileDeferred.await().copy(email = email)
-                    val bars = barsDeferred.await()
+                    // Merge in any bars still queued offline (not on the server yet) so they
+                    // survive a reload / cold restart; server rows win on id collisions.
+                    val bars = (barsDeferred.await() + OfflineQueue.pendingBars(userId)).distinctBy { it.id }
 
                     HomeUiState(
                         isLoading = false,
                         error = null,
                         profile = profile,
                         bars = bars,
-                        wishlistCount = wishlistDeferred.await().size,
+                        wishlistCount = (wishlistDeferred.await() + OfflineQueue.pendingWishlistItems(userId))
+                            .distinctBy { it.id }.size,
                         followingCount = followingDeferred.await(),
                         followerCount = followersDeferred.await(),
                         stats = computeStats(bars),
@@ -125,15 +136,16 @@ class HomeViewModel : ViewModel() {
 
     /**
      * Delete a bar, mirroring iOS `DataManager.deleteBar`: drop it locally and
-     * recompute the header stats immediately (optimistic), then delete the row
-     * remotely. If the remote delete fails we reload from the server so the UI
-     * can't drift out of sync with the backend.
+     * recompute the header stats immediately (optimistic), then delete remotely via the
+     * offline-aware [BarSaveService] (which queues the delete on a network error and drops
+     * any pending op for an unsynced bar). Only a hard error reloads to reconcile.
      */
     fun deleteBar(bar: ChocolateBar) {
+        val userId = AuthRepository.currentUserId() ?: return
         val remaining = _state.value.bars.filterNot { it.id == bar.id }
         _state.value = _state.value.copy(bars = remaining, stats = computeStats(remaining))
-        viewModelScope.launch {
-            runCatching { BarRepository.deleteBar(bar.remoteId ?: bar.id) }.onFailure { load() }
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { BarSaveService.deleteBar(bar, userId) }.onFailure { load() }
         }
     }
 
@@ -150,26 +162,26 @@ class HomeViewModel : ViewModel() {
         when (result) {
             is AddBarResult.TriedNew -> {
                 upsertBar(result.bar)
-                viewModelScope.launch {
-                    runCatching { BarSaveService.addBar(result.bar, result.main, result.extras, userId) }
+                viewModelScope.launch(Dispatchers.IO) {
+                    runCatching { BarSaveService.addBar(result.bar, result.main, result.extras, userId, ::upsertBar) }
                         .onSuccess { upsertBar(it) }
                         .onFailure { load() }
                 }
             }
             is AddBarResult.TriedEdit -> {
                 upsertBar(result.bar)
-                viewModelScope.launch {
+                viewModelScope.launch(Dispatchers.IO) {
                     runCatching {
-                        BarSaveService.updateBar(result.bar, result.previous, result.main, result.newExtras, userId)
+                        BarSaveService.updateBar(result.bar, result.previous, result.main, result.newExtras, userId, ::upsertBar)
                     }.onSuccess { upsertBar(it) }.onFailure { load() }
                 }
             }
             is AddBarResult.Promote -> {
                 upsertBar(result.bar)
                 adjustWishlistCount(-1)
-                viewModelScope.launch {
+                viewModelScope.launch(Dispatchers.IO) {
                     runCatching {
-                        val saved = BarSaveService.addBar(result.bar, result.main, result.extras, userId)
+                        val saved = BarSaveService.addBar(result.bar, result.main, result.extras, userId, ::upsertBar)
                         upsertBar(saved)
                         BarSaveService.removeWishlist(result.wishlist, userId)
                     }.onFailure { load() }
@@ -177,13 +189,13 @@ class HomeViewModel : ViewModel() {
             }
             is AddBarResult.WishlistNew -> {
                 adjustWishlistCount(1)
-                viewModelScope.launch {
+                viewModelScope.launch(Dispatchers.IO) {
                     runCatching { BarSaveService.addWishlist(result.item, result.main, userId) }
                         .onFailure { load() }
                 }
             }
             is AddBarResult.WishlistEdit -> {
-                viewModelScope.launch {
+                viewModelScope.launch(Dispatchers.IO) {
                     runCatching { BarSaveService.updateWishlist(result.item, result.previous, result.main, userId) }
                 }
             }

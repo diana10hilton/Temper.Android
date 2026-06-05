@@ -19,6 +19,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.SyncProblem
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -44,6 +45,7 @@ import coil3.compose.AsyncImage
 import com.dianahilton.temper.data.auth.AuthRepository
 import com.dianahilton.temper.data.billing.BillingManager
 import com.dianahilton.temper.data.model.UserProfile
+import com.dianahilton.temper.data.offline.OfflineQueue
 import com.dianahilton.temper.data.repo.ProfileRepository
 import com.dianahilton.temper.ui.components.GreenTopBar
 import com.dianahilton.temper.ui.components.SectionLabel
@@ -77,6 +79,8 @@ fun SettingsScreen(
     var showDelete by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var isDeleting by remember { mutableStateOf(false) }
+    val stuckCount by OfflineQueue.stuckCount.collectAsState()
+    var showClearStuck by remember { mutableStateOf(false) }
 
     Column(modifier.fillMaxSize().background(Temper.colors.pageBg)) {
         GreenTopBar("Settings", onBack)
@@ -167,6 +171,29 @@ fun SettingsScreen(
                 }
             }
 
+            // Offline sync recovery — shown only when writes are stuck after repeated
+            // retries (iOS surfaces a "stuck syncs" clear in Settings).
+            if (stuckCount > 0) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    SectionLabel("Sync")
+                    Row(
+                        Modifier.fillMaxWidth().cardStyle(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Icon(Icons.Filled.SyncProblem, null, tint = Temper.colors.danger, modifier = Modifier.size(20.dp))
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                "$stuckCount ${if (stuckCount == 1) "change" else "changes"} couldn't sync",
+                                fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Temper.colors.brown,
+                            )
+                            Text("They failed to upload after several tries.", fontSize = 12.sp, color = Temper.colors.earth)
+                        }
+                    }
+                    OutlineAction("Clear stuck syncs", Temper.colors.danger) { showClearStuck = true }
+                }
+            }
+
             // Privacy Policy
             OutlineAction("Privacy Policy", Temper.colors.green) {
                 runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(PRIVACY_URL))) }
@@ -225,6 +252,15 @@ fun SettingsScreen(
                 }
             },
             onDismiss = { showDeleteConfirm = false },
+        )
+    }
+    if (showClearStuck) {
+        ConfirmDialog(
+            title = "Clear stuck syncs?",
+            message = "This discards the changes that couldn't sync after repeated tries. Anything already saved to the cloud is unaffected.",
+            confirmLabel = "Clear",
+            onConfirm = { showClearStuck = false; OfflineQueue.clearStuckPendingOps() },
+            onDismiss = { showClearStuck = false },
         )
     }
 }

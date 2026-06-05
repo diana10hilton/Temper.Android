@@ -77,3 +77,21 @@ fun prettyTimestamp(iso: String?): String {
     val instant = parseISO(iso) ?: return "—"
     return mediumDateTimeFmt.format(instant.atZone(ZoneId.systemDefault()))
 }
+
+/**
+ * Short relative-time label ("now", "5m", "3h", "2d", "1w") for a comment timestamp.
+ * Ported from iOS `CommentRow.relativeTime`: thresholds at minute/hour/day/week with
+ * integer truncation. Returns "" for null/unparseable input, exactly like iOS (which
+ * returns "" when `parseISO` fails). Sub-minute and future timestamps read as "now".
+ */
+fun relativeShort(iso: String): String {
+    val instant = parseISO(iso) ?: return ""
+    val seconds = Instant.now().epochSecond - instant.epochSecond
+    return when {
+        seconds < 60 -> "now"
+        seconds < 3600 -> "${seconds / 60}m"
+        seconds < 86400 -> "${seconds / 3600}h"
+        seconds < 604800 -> "${seconds / 86400}d"
+        else -> "${seconds / 604800}w"
+    }
+}

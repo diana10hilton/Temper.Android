@@ -57,6 +57,7 @@ import com.dianahilton.temper.ui.components.FilterButton
 import com.dianahilton.temper.ui.components.FilterContext
 import com.dianahilton.temper.ui.components.FilterSheet
 import com.dianahilton.temper.ui.components.FilterState
+import com.dianahilton.temper.ui.components.initialsFor
 import com.dianahilton.temper.ui.components.thumbGradient
 import com.dianahilton.temper.ui.theme.Temper
 import com.dianahilton.temper.ui.theme.noRippleClickable
@@ -319,12 +320,3 @@ private fun recKey(brand: String, name: String): String =
     com.dianahilton.temper.data.discover.Recommender.key(brand, name)
 
 private fun formatRating(value: Double): String = String.format(Locale.US, "%.1f", value)
-
-private fun initialsFor(name: String?, username: String?): String {
-    val base = name?.takeIf { it.isNotBlank() } ?: username?.takeIf { it.isNotBlank() } ?: return "?"
-    val parts = base.trim().split(" ").filter { it.isNotEmpty() }
-    return when {
-        parts.size >= 2 -> "${parts[0].first()}${parts[1].first()}".uppercase()
-        else -> parts.first().take(2).uppercase()
-    }
-}
