@@ -11,8 +11,10 @@ import com.dianahilton.temper.data.model.WishlistItem
 import com.dianahilton.temper.data.repo.BarSaveService
 import com.dianahilton.temper.data.repo.FeedQuery
 import com.dianahilton.temper.data.repo.FeedRepository
+import com.dianahilton.temper.data.repo.InteractionsRepository
 import com.dianahilton.temper.data.repo.SocialRepository
 import com.dianahilton.temper.data.repo.WishlistRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -29,6 +31,11 @@ data class CommunityUiState(
     val error: Boolean = false,
     val savedKeys: Set<String> = emptySet(),
     val currentUserId: String? = null,
+    // Bar ids the current user has liked (lower-cased; drives the filled heart).
+    val likedBarIds: Set<String> = emptySet(),
+    // Per-bar like / comment counts, keyed by the entry id, loaded lazily on detail open.
+    val likeCounts: Map<String, Int> = emptyMap(),
+    val commentCounts: Map<String, Int> = emptyMap(),
 )
 
 /**
@@ -36,9 +43,10 @@ data class CommunityUiState(
  * Loads the public feed via [FeedRepository.fetchCommunityFeed] with an All/Following
  * toggle (Following passes the user's follow ids as `followingOnly`) and a 300 ms
  * debounced search. The wishlist is loaded so the per-card bookmark reflects state.
+ * Likes/comments are owned here too: the liked-bar set loads up front (filled hearts),
+ * per-bar counts load lazily when a detail opens, and [toggleLike] is optimistic.
  *
- * Deferred (per plan): like/comment counts + actions, the filter sheet, and cursor
- * pagination (this loads the first page).
+ * Deferred (per plan): cursor pagination (this loads the first page).
  */
 class CommunityViewModel : ViewModel() {
     private val _state = MutableStateFlow(CommunityUiState())
@@ -47,6 +55,9 @@ class CommunityViewModel : ViewModel() {
     private var followingIds: List<String>? = null
     private var wishlist: List<WishlistItem> = emptyList()
     private var searchJob: Job? = null
+    // One debounce/cancel slot per bar, so rapid like-toggles settle before hitting
+    // the API (mirrors iOS `likeTasks`). Keyed by the lower-cased bar id.
+    private val likeTasks = mutableMapOf<String, Job>()
 
     // Server-side filter selections (applied to the FeedQuery on Apply).
     private var filterTypes: List<String> = emptyList()
@@ -71,6 +82,11 @@ class CommunityViewModel : ViewModel() {
                         .getOrDefault(emptyList())
                 }
                 wishlist = runCatching { WishlistRepository.fetchWishlist(uid) }.getOrDefault(emptyList())
+                // Best-effort: a like-state failure must not block the feed. iOS loads
+                // the liked-bar set up front so hearts render filled without waiting.
+                val liked = runCatching { InteractionsRepository.fetchLikedBarIds(uid) }
+                    .getOrDefault(emptySet()).map { it.lowercase() }.toSet()
+                _state.value = _state.value.copy(likedBarIds = liked)
             }
             refreshFeed()
         }
@@ -142,6 +158,72 @@ class CommunityViewModel : ViewModel() {
 
     fun isOwnPost(entry: DBCommunityEntry): Boolean =
         _state.value.currentUserId?.equals(entry.user_id, ignoreCase = true) == true
+
+    /**
+     * Toggle a like, optimistically, with a 300 ms debounce so rapid taps settle
+     * before a single network write — ported from iOS `DataManager.toggleLike`. Counts
+     * are clamped at 0; duplicate/conflict errors from racing toggles are swallowed,
+     * and any other failure reverts both the heart and the count.
+     */
+    fun toggleLike(barId: String) {
+        val userId = _state.value.currentUserId ?: return
+        val key = barId.lowercase()
+        likeTasks[key]?.cancel()
+
+        val wasLiked = key in _state.value.likedBarIds
+        run {
+            val s = _state.value
+            val newLiked = if (wasLiked) s.likedBarIds - key else s.likedBarIds + key
+            val cur = s.likeCounts[barId] ?: if (wasLiked) 1 else 0
+            val newCount = (if (wasLiked) cur - 1 else cur + 1).coerceAtLeast(0)
+            _state.value = s.copy(likedBarIds = newLiked, likeCounts = s.likeCounts + (barId to newCount))
+        }
+
+        likeTasks[key] = viewModelScope.launch {
+            delay(300)
+            try {
+                if (wasLiked) InteractionsRepository.unlikePost(userId, barId)
+                else InteractionsRepository.likePost(userId, barId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val msg = e.message?.lowercase().orEmpty()
+                val benign = "duplicate" in msg || "already exists" in msg || "conflict" in msg
+                if (!benign) {
+                    // Revert to the pre-toggle state (clamped), matching iOS.
+                    val cur = _state.value
+                    val revLiked = if (wasLiked) cur.likedBarIds + key else cur.likedBarIds - key
+                    val c = cur.likeCounts[barId] ?: if (wasLiked) 0 else 1
+                    val revCount = (if (wasLiked) c + 1 else c - 1).coerceAtLeast(0)
+                    _state.value = cur.copy(likedBarIds = revLiked, likeCounts = cur.likeCounts + (barId to revCount))
+                }
+            }
+            likeTasks.remove(key)
+        }
+    }
+
+    /**
+     * Lazily load the like + comment counts for a bar when its detail opens, mirroring
+     * iOS `CommunityBarDetailView.task`: the like count is fetched only if not already
+     * known, the comment count is always refreshed. Both are best-effort.
+     */
+    fun ensureCountsLoaded(barId: String) {
+        viewModelScope.launch {
+            if (_state.value.likeCounts[barId] == null) {
+                runCatching { InteractionsRepository.fetchLikes(barId).size }.onSuccess {
+                    _state.value = _state.value.copy(likeCounts = _state.value.likeCounts + (barId to it))
+                }
+            }
+            runCatching { InteractionsRepository.fetchCommentCount(barId) }.onSuccess {
+                _state.value = _state.value.copy(commentCounts = _state.value.commentCounts + (barId to it))
+            }
+        }
+    }
+
+    /** Sync the per-bar comment count after the Comments sheet adds/removes one. */
+    fun setCommentCount(barId: String, count: Int) {
+        _state.value = _state.value.copy(commentCounts = _state.value.commentCounts + (barId to count))
+    }
 
     /** Toggle a feed bar on/off the wishlist (bar-level facts only), optimistically. */
     fun toggleWishlist(entry: DBCommunityEntry) {

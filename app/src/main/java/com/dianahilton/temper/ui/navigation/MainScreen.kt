@@ -49,8 +49,16 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.dianahilton.temper.data.discover.Recommender
+import com.dianahilton.temper.data.offline.OfflineQueue
+import kotlinx.coroutines.delay
 import com.dianahilton.temper.data.model.ChocolateBar
 import com.dianahilton.temper.data.model.DBCommunityEntry
 import com.dianahilton.temper.data.model.WishlistItem
@@ -58,13 +66,18 @@ import com.dianahilton.temper.ui.addbar.AddBarInitialList
 import com.dianahilton.temper.ui.addbar.AddBarRequest
 import com.dianahilton.temper.ui.addbar.AddBarResult
 import com.dianahilton.temper.ui.addbar.AddBarScreen
+import com.dianahilton.temper.ui.bulk.BulkUploadScreen
+import com.dianahilton.temper.ui.community.CommentsScreen
 import com.dianahilton.temper.ui.community.CommunityBarDetailScreen
 import com.dianahilton.temper.ui.community.CommunityScreen
 import com.dianahilton.temper.ui.community.CommunityViewModel
+import com.dianahilton.temper.ui.community.LikesListScreen
 import com.dianahilton.temper.ui.discover.DiscoverScreen
 import com.dianahilton.temper.ui.home.BarDetailScreen
 import com.dianahilton.temper.ui.home.HomeScreen
 import com.dianahilton.temper.ui.home.HomeViewModel
+import com.dianahilton.temper.ui.moderation.BarAffiliateManagementScreen
+import com.dianahilton.temper.ui.moderation.FlightManagementScreen
 import com.dianahilton.temper.ui.moderation.ModerationScreen
 import com.dianahilton.temper.ui.notifications.NotificationsScreen
 import com.dianahilton.temper.ui.pro.ProUpgradeScreen
@@ -120,16 +133,32 @@ fun MainScreen(
     var showFullList by remember { mutableStateOf(false) }
     var wishlistDetail by remember { mutableStateOf<WishlistItem?>(null) }
 
-    // Community tab + its read-only bar detail overlay.
+    // Community tab + its read-only bar detail overlay, plus the comment/like-list
+    // sheets that detail can open (iOS presents these as `.sheet`s over the detail).
     val communityViewModel: CommunityViewModel = viewModel()
     val communityState by communityViewModel.state.collectAsState()
     var communityDetail by remember { mutableStateOf<DBCommunityEntry?>(null) }
+    var commentsFor by remember { mutableStateOf<DBCommunityEntry?>(null) }
+    var likesFor by remember { mutableStateOf<DBCommunityEntry?>(null) }
 
     // Settings + Notifications overlays (opened from the profile header chrome).
     var showSettings by remember { mutableStateOf(false) }
     var showNotifications by remember { mutableStateOf(false) }
     var showProUpgrade by remember { mutableStateOf(false) }
     var showModeration by remember { mutableStateOf(false) }
+    var showBulkUpload by remember { mutableStateOf(false) }
+    var showAffiliateMgmt by remember { mutableStateOf(false) }
+    var showFlightMgmt by remember { mutableStateOf(false) }
+
+    // Transient "Saved offline — will sync…" banner driven by the offline queue (iOS
+    // `DataManager.cloudError`). Auto-dismisses a few seconds after it appears.
+    val cloudError by OfflineQueue.cloudError.collectAsState()
+    LaunchedEffect(cloudError) {
+        if (cloudError != null) {
+            delay(3500)
+            OfflineQueue.clearCloudError()
+        }
+    }
 
     Box(
         Modifier
@@ -199,7 +228,7 @@ fun MainScreen(
                     fabExpanded = false
                     addBarRequest = AddBarRequest(initialList = AddBarInitialList.WISHLIST)
                 },
-                onLogFlight = { fabExpanded = false /* BulkUpload sheet — slice 4h */ },
+                onLogFlight = { fabExpanded = false; showBulkUpload = true },
             )
         }
 
@@ -252,8 +281,38 @@ fun MainScreen(
             CommunityBarDetailScreen(
                 entry = entry,
                 saved = Recommender.key(entry.brand, entry.name) in communityState.savedKeys,
+                liked = entry.id.lowercase() in communityState.likedBarIds,
+                likeCount = communityState.likeCounts[entry.id] ?: 0,
+                commentCount = communityState.commentCounts[entry.id] ?: 0,
                 onBack = { communityDetail = null },
                 onToggleSave = { communityViewModel.toggleWishlist(entry) },
+                onToggleLike = { communityViewModel.toggleLike(entry.id) },
+                onShowLikes = { likesFor = entry },
+                onShowComments = { commentsFor = entry },
+                onAppear = { communityViewModel.ensureCountsLoaded(entry.id) },
+                modifier = Modifier.absorbPointerInput(),
+            )
+        }
+
+        // Comments sheet over the community detail (drawn after it so it layers on
+        // top; its BackHandler wins because it's composed later).
+        commentsFor?.let { entry ->
+            BackHandler(enabled = true) { commentsFor = null }
+            CommentsScreen(
+                barId = entry.id,
+                barName = "${entry.brand} ${entry.name}",
+                onClose = { commentsFor = null },
+                onCommentCountChanged = { communityViewModel.setCommentCount(entry.id, it) },
+                modifier = Modifier.absorbPointerInput(),
+            )
+        }
+
+        // "Who liked this" list over the community detail.
+        likesFor?.let { entry ->
+            BackHandler(enabled = true) { likesFor = null }
+            LikesListScreen(
+                barId = entry.id,
+                onClose = { likesFor = null },
                 modifier = Modifier.absorbPointerInput(),
             )
         }
@@ -272,7 +331,20 @@ fun MainScreen(
         }
         if (showModeration) {
             BackHandler(enabled = true) { showModeration = false }
-            ModerationScreen(onBack = { showModeration = false }, modifier = Modifier.absorbPointerInput())
+            ModerationScreen(
+                onBack = { showModeration = false },
+                onManageFlights = { showFlightMgmt = true },
+                onManageAffiliates = { showAffiliateMgmt = true },
+                modifier = Modifier.absorbPointerInput(),
+            )
+        }
+        if (showAffiliateMgmt) {
+            BackHandler(enabled = true) { showAffiliateMgmt = false }
+            BarAffiliateManagementScreen(onBack = { showAffiliateMgmt = false }, modifier = Modifier.absorbPointerInput())
+        }
+        if (showFlightMgmt) {
+            BackHandler(enabled = true) { showFlightMgmt = false }
+            FlightManagementScreen(onBack = { showFlightMgmt = false }, modifier = Modifier.absorbPointerInput())
         }
         if (showNotifications) {
             BackHandler(enabled = true) { showNotifications = false }
@@ -312,11 +384,41 @@ fun MainScreen(
             )
         }
 
+        // Bulk upload (the FAB's "Log a Tasting Flight"). Each saved entry goes through the
+        // home VM's offline-aware persist (survives dismissal), so they land in My Bars.
+        if (showBulkUpload) {
+            BackHandler(enabled = true) { showBulkUpload = false }
+            BulkUploadScreen(
+                existingBars = homeState.bars,
+                onClose = { showBulkUpload = false },
+                onSubmit = { results -> results.forEach { homeViewModel.persist(it) } },
+                onRequirePro = { showProUpgrade = true },
+                modifier = Modifier.absorbPointerInput(),
+            )
+        }
+
         // Temper Pro paywall — topmost so it can layer over the Add/Edit screen when
         // the AI-identify gate is hit. The purchase itself wires up in Step 5.
         if (showProUpgrade) {
             BackHandler(enabled = true) { showProUpgrade = false }
             ProUpgradeScreen(onClose = { showProUpgrade = false })
+        }
+
+        // Offline-sync toast, drawn last so it floats above every overlay.
+        cloudError?.let { msg ->
+            Text(
+                msg,
+                color = Color.White,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = 10.dp, start = 16.dp, end = 16.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Temper.colors.brown.copy(alpha = 0.95f))
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+            )
         }
     }
 }

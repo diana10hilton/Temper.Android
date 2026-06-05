@@ -18,7 +18,9 @@ import kotlinx.serialization.Serializable
  */
 
 /** Mirrors iOS `ChocolateBar.ChocolateType` (rawValue is the stored column value).
- *  The per-type gradients/badge colors live in the UI layer, not here. */
+ *  The per-type gradients/badge colors live in the UI layer, not here.
+ *  `@Serializable` so it round-trips inside a persisted offline [PendingOperation]. */
+@Serializable
 enum class ChocolateType(val raw: String) {
     DARK("Dark"),
     MILK("Milk"),
@@ -44,7 +46,9 @@ interface BarStatsSource {
     val statsDateISO: String?
 }
 
-/** A logged tasting (domain model). */
+/** A logged tasting (domain model). `@Serializable` so an unsynced bar can be persisted
+ *  in the offline queue (iOS `ChocolateBar: Codable`). */
+@Serializable
 data class ChocolateBar(
     val id: String,
     val remoteId: String? = null,
@@ -76,7 +80,8 @@ data class ChocolateBar(
     override val statsDateISO: String? get() = createdAt
 }
 
-/** A pre-tasting wish (domain model). */
+/** A pre-tasting wish (domain model). `@Serializable` for the offline queue. */
+@Serializable
 data class WishlistItem(
     val id: String,
     val remoteId: String? = null,

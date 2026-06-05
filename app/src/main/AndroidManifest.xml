@@ -5,6 +5,9 @@
     <!-- Core networking for Supabase + Maps tile fetches. Declared explicitly
          rather than relying on a transitive dependency to supply it. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Lets NetworkMonitor observe connectivity so the offline queue drains when the
+         network returns. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
     <application
         android:allowBackup="true"
@@ -22,6 +25,18 @@
         <meta-data
             android:name="com.google.android.geo.API_KEY"
             android:value="${MAPS_API_KEY}" />
+
+        <!-- Hands the system camera app a writable content:// destination for the
+             Add/Edit "Take Photo" flow (TakePicture). Paths declared in file_paths.xml. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
 
         <activity
             android:name=".MainActivity"

@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.dianahilton.temper.data.model.ChocolateBar
 import com.dianahilton.temper.data.model.ChocolateType
+import com.dianahilton.temper.data.util.PhotoCache
 import com.dianahilton.temper.data.util.prettyTastedDate
 import com.dianahilton.temper.data.util.prettyTimestamp
 import com.dianahilton.temper.ui.components.thumbGradient
@@ -93,10 +94,13 @@ fun BarDetailScreen(
 
     // Main photo first, then any extras — so a bar saved with extras but no main photo
     // doesn't lead with a blank gradient slide (mirrors iOS `galleryURLsForBar`).
-    val galleryURLs = remember(bar.photoURL, bar.photoURLs) {
-        buildList {
+    // Entries are Coil models: cloud-URL strings, plus (for an offline-saved bar with no
+    // URL yet) the local cache File so the detail shows its photo too.
+    val galleryURLs = remember(bar.photoURL, bar.photoURLs, bar.photoFileName) {
+        buildList<Any> {
             bar.photoURL?.takeIf { it.isNotEmpty() }?.let { add(it) }
             addAll(bar.photoURLs.filter { it.isNotEmpty() })
+            if (isEmpty()) bar.photoFileName?.let { add(PhotoCache.fileFor(it)) }
         }
     }
     val pagerState = rememberPagerState(pageCount = { galleryURLs.size.coerceAtLeast(1) })
@@ -290,7 +294,7 @@ fun BarDetailScreen(
  *  one, and the type gradient alone when there are none (mirrors iOS `photoGallery`). */
 @Composable
 private fun PhotoGallery(
-    urls: List<String>,
+    urls: List<Any>,
     type: ChocolateType,
     pagerState: PagerState,
     onTap: () -> Unit,
@@ -344,7 +348,7 @@ private fun PhotoGallery(
 /** Tap-to-dismiss full-screen photo viewer. iOS adds pinch-zoom (deferred polish);
  *  this shows the photo(s) fit-to-screen on black with a close button. */
 @Composable
-private fun FullScreenPhotoViewer(urls: List<String>, startIndex: Int, onDismiss: () -> Unit) {
+private fun FullScreenPhotoViewer(urls: List<Any>, startIndex: Int, onDismiss: () -> Unit) {
     Box(
         Modifier
             .fillMaxSize()

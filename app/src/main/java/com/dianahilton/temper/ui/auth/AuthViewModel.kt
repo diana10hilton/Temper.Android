@@ -7,6 +7,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.dianahilton.temper.data.auth.AuthRepository
 import com.dianahilton.temper.data.auth.NoSuchUsernameException
+import com.dianahilton.temper.data.offline.OfflineQueue
 import io.github.jan.supabase.auth.status.SessionStatus
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -67,6 +68,9 @@ class AuthViewModel @JvmOverloads constructor(
         viewModelScope.launch {
             try {
                 repo.signIn(emailOrUsername, password)
+                // Now signed in + presumably online — replay anything this user queued
+                // offline in a previous session.
+                OfflineQueue.retryPendingSyncIfNeeded()
             } catch (e: NoSuchUsernameException) {
                 error = e.message
             } catch (e: Throwable) {
@@ -148,6 +152,9 @@ class AuthViewModel @JvmOverloads constructor(
     }
 
     fun signOut() {
+        // Stop any in-flight drain so it can't write the previous account's queued ops
+        // under a new session (the drain also guards by userId; this halts it sooner).
+        OfflineQueue.cancelActiveDrain()
         viewModelScope.launch { repo.signOut() }
     }
 

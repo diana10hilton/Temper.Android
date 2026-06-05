@@ -26,10 +26,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
+import androidx.compose.material.icons.filled.ChatBubbleOutline
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.ShoppingBag
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -51,28 +55,45 @@ import com.dianahilton.temper.ui.components.SectionLabel
 import com.dianahilton.temper.ui.components.SpecCell
 import com.dianahilton.temper.ui.components.thumbGradient
 import com.dianahilton.temper.ui.theme.Temper
+import com.dianahilton.temper.ui.theme.cardStyle
 import com.dianahilton.temper.ui.theme.noRippleClickable
 import java.util.Locale
+
+// The filled-heart "liked" tint — iOS uses the system `.red` on this bar.
+private val HeartRed = Color(0xFFFF3B30)
 
 /**
  * Read-only detail for a community feed post, ported from iOS
  * `CommunityBarDetailView`: hero photo, a big green rating block, the spec grid,
- * the score breakdown, author line, tasting notes, and the moderator-curated
- * affiliate "Shop" link. Like/comment, report, share, and remove-from-feed are
+ * the score breakdown, the like/comment bar, author line, tasting notes, and the
+ * moderator-curated affiliate "Shop" link. Report, share, and remove-from-feed are
  * deferred per plan.
+ *
+ * Like/comment state is owned by [CommunityViewModel] and threaded in: [onAppear]
+ * lazily loads this bar's counts (iOS does this in the view's `.task`), [onToggleLike]
+ * flips the heart, and tapping the like count / comment opens the lists via
+ * [onShowLikes] / [onShowComments].
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CommunityBarDetailScreen(
     entry: DBCommunityEntry,
     saved: Boolean,
+    liked: Boolean,
+    likeCount: Int,
+    commentCount: Int,
     onBack: () -> Unit,
     onToggleSave: () -> Unit,
+    onToggleLike: () -> Unit,
+    onShowLikes: () -> Unit,
+    onShowComments: () -> Unit,
+    onAppear: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val type = ChocolateType.fromRaw(entry.chocolate_type)
     val heroUrl = entry.allPhotoURLs.firstOrNull()
+    LaunchedEffect(entry.id) { onAppear() }
 
     Column(
         modifier
@@ -144,6 +165,42 @@ fun CommunityBarDetailScreen(
                 texture = entry.score_texture, finish = entry.score_finish,
                 modifier = Modifier.fillMaxWidth(),
             )
+
+            // Like & comment bar
+            Row(
+                Modifier.fillMaxWidth().cardStyle(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(20.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(
+                        if (liked) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                        contentDescription = "Like",
+                        tint = if (liked) HeartRed else Temper.colors.earth,
+                        modifier = Modifier.size(18.dp).noRippleClickable(onToggleLike),
+                    )
+                    if (likeCount > 0) {
+                        Text(
+                            "$likeCount ${if (likeCount == 1) "like" else "likes"}",
+                            fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Temper.colors.earth,
+                            modifier = Modifier.noRippleClickable(onShowLikes),
+                        )
+                    } else {
+                        Text("Like", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Temper.colors.earth)
+                    }
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.noRippleClickable(onShowComments),
+                ) {
+                    Icon(Icons.Filled.ChatBubbleOutline, contentDescription = "Comment", tint = Temper.colors.earth, modifier = Modifier.size(18.dp))
+                    Text(
+                        if (commentCount > 0) "$commentCount" else "Comment",
+                        fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Temper.colors.earth,
+                    )
+                }
+            }
 
             // Affiliate shop link
             if (!entry.affiliate_url.isNullOrEmpty()) {

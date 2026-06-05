@@ -17,6 +17,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoFixHigh
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -42,13 +45,15 @@ import com.dianahilton.temper.ui.theme.noRippleClickable
 
 /**
  * Moderator dashboard, ported from iOS `ModerationView`: a list of pending reports
- * (resolve / dismiss) plus the on-demand brand-standardization job. The flight and
- * affiliate-catalog editors are deferred. Only reachable when the profile's role is
- * moderator/admin; the server re-enforces on every write.
+ * (resolve / dismiss), the on-demand brand-standardization job, and entry points into
+ * the tasting-flight + bar-affiliate catalog editors. Only reachable when the profile's
+ * role is moderator/admin; the server re-enforces on every write.
  */
 @Composable
 fun ModerationScreen(
     onBack: () -> Unit,
+    onManageFlights: () -> Unit,
+    onManageAffiliates: () -> Unit,
     modifier: Modifier = Modifier,
     viewModel: ModerationViewModel = viewModel(),
 ) {
@@ -80,6 +85,13 @@ fun ModerationScreen(
                 }
             }
 
+            // Catalog editors
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                SectionLabel("Catalog")
+                CatalogRow(Icons.Filled.Layers, "Tasting Flights", "Create and edit curated flights", onManageFlights)
+                CatalogRow(Icons.Filled.Link, "Bar Affiliates", "Manage Shop / purchase links", onManageAffiliates)
+            }
+
             // Reports
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 SectionLabel("Reported posts")
@@ -95,6 +107,22 @@ fun ModerationScreen(
             }
             Spacer(Modifier.height(40.dp))
         }
+    }
+}
+
+@Composable
+private fun CatalogRow(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, subtitle: String, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().cardStyle().noRippleClickable(onClick),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Icon(icon, null, tint = Temper.colors.green, modifier = Modifier.size(20.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Temper.colors.brown)
+            Text(subtitle, fontSize = 12.sp, color = Temper.colors.earth)
+        }
+        Icon(Icons.Filled.ChevronRight, null, tint = Temper.colors.earth.copy(alpha = 0.4f), modifier = Modifier.size(16.dp))
     }
 }
 
