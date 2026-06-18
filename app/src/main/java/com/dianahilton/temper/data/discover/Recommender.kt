@@ -6,8 +6,10 @@ import com.dianahilton.temper.data.model.ChocolateBar
 import com.dianahilton.temper.data.model.DBCommunityEntry
 import com.dianahilton.temper.data.model.RecommendationGroup
 import com.dianahilton.temper.data.model.RecommendedBar
+import com.dianahilton.temper.data.model.WishlistItem
 import com.dianahilton.temper.data.stats.BarStatsCalculator
 import java.text.Normalizer
+import java.time.LocalDate
 import java.util.Locale
 import kotlin.math.abs
 
@@ -127,19 +129,79 @@ object Recommender {
     }
 
     /**
-     * Slice the recommendation pool into editorial groups (cacao, origin, maker,
-     * similar notes) so the UI can render a magazine-style layout. Each candidate
-     * appears in at most one group — once placed it's removed from the pool for
-     * subsequent groups.
+     * A month-stable counter that advances by one each calendar month
+     * (`year*12 + month`). Rotates the per-category pick monthly so Discover stays
+     * fresh between months even when the user logs nothing new — and stable within
+     * a month. Mirrors iOS `Recommender.monthSeed`.
+     */
+    fun monthSeed(now: LocalDate = LocalDate.now()): Int = now.year * 12 + now.monthValue
+
+    /**
+     * Pick ONE bar from a category's matches (already sorted best-first), rotating
+     * monthly among the top [rotationPool] so the suggestion refreshes each month
+     * without dropping to low-rated bars. Returns null if empty. Mirrors iOS
+     * `Recommender.monthlyPick`.
+     */
+    fun monthlyPick(sortedMatches: List<DBCommunityEntry>, seed: Int, rotationPool: Int = 6): DBCommunityEntry? {
+        if (sortedMatches.isEmpty()) return null
+        val pool = sortedMatches.take(rotationPool)
+        return pool[((seed % pool.size) + pool.size) % pool.size]
+    }
+
+    /**
+     * Collapse raw community posts to one representative per CANONICAL bar, so
+     * recommendations are drawn from the standardized catalog — each physical bar
+     * appears at most once instead of once per person who logged it. The
+     * representative carries the bar's MEAN rating across the pooled posts and the
+     * UNION of their tasting-note tags, and shows the canonical identity (not
+     * whichever variant spelling the representative happened to use). Caller order
+     * (recency) is preserved. Mirrors iOS `Recommender.collapseToCanonical`.
+     */
+    fun collapseToCanonical(candidates: List<DBCommunityEntry>, maps: CanonicalMaps): List<DBCommunityEntry> {
+        val groups = LinkedHashMap<String, MutableList<DBCommunityEntry>>()
+        for (e in candidates) {
+            val key = barKey(e.brand, e.name, e.cacao, maps)
+            groups.getOrPut(key) { mutableListOf() }.add(e)
+        }
+        return groups.values.map { posts ->
+            // Representative = highest-rated post (stable id, best photo/data).
+            val rep = posts.maxByOrNull { it.rating } ?: posts[0]
+            val canon = canonicalBar(rep.brand, rep.name, rep.cacao, maps)
+            val unionTags = posts.flatMap { it.tags.orEmpty() }.toSet().toList()
+            rep.copy(
+                brand = canon.brand,
+                name = canon.name,
+                cacao = canon.cacao,
+                rating = posts.sumOf { it.rating } / posts.size,
+                tags = if (unionTags.isNotEmpty()) unionTags else rep.tags,
+            )
+        }
+    }
+
+    /**
+     * Slice the recommendation pool into themed categories (cacao, origin, maker,
+     * similar notes) and surface ONE bar per category. Draws from the standardized
+     * catalog ([collapseToCanonical]), excludes any bar the user has already logged
+     * OR wishlisted, and the per-category pick rotates each month (see [monthlyPick]).
+     * Each canonical bar appears in at most one category. Mirrors iOS
+     * `Recommender.groupedRecommendations`.
      */
     fun groupedRecommendations(
         candidates: List<DBCommunityEntry>,
         userBars: List<ChocolateBar>,
-        perGroup: Int = 3,
+        wishlist: List<WishlistItem> = emptyList(),
         maps: CanonicalMaps = CanonicalMaps(),
+        now: LocalDate = LocalDate.now(),
     ): List<RecommendationGroup> {
-        val triedKeys = userBars.map { barKey(it.brand, it.name, it.cacao, maps) }.toSet()
-        val pool = candidates.filter { barKey(it.brand, it.name, it.cacao, maps) !in triedKeys }
+        // Bars the user has already logged OR wishlisted — never recommend back.
+        val excluded = (
+            userBars.map { barKey(it.brand, it.name, it.cacao, maps) } +
+                wishlist.map { barKey(it.brand, it.name, it.cacao, maps) }
+            ).toSet()
+        // Draw from the STANDARDIZED catalog: collapse duplicate posts of the same
+        // canonical bar into one candidate, then drop tried/wishlisted.
+        val pool = collapseToCanonical(candidates, maps)
+            .filter { barKey(it.brand, it.name, it.cacao, maps) !in excluded }
 
         // Below the personalization threshold, categorisation isn't meaningful —
         // the caller falls back to the cold-start CTA.
@@ -149,44 +211,39 @@ object Recommender {
         val favOrigin = BarStatsCalculator.favOrigin(userBars)
         val topBrand = BarStatsCalculator.mostTriedBrand(userBars)?.name
         val topNotes = BarStatsCalculator.topTastingNotes(userBars, limit = 5).toSet()
+        val seed = monthSeed(now)
 
         val used = mutableSetOf<String>()
         val groups = mutableListOf<RecommendationGroup>()
 
-        // ── Group 1: favourite cacao % ───────────────────────────────────────
+        // ── Category 1: favourite cacao % ────────────────────────────────────
         if (favCacao != null) {
             val matches = pool
                 .filter { it.id !in used && abs(it.cacao - favCacao) <= 3 }
                 .sortedByDescending { it.rating }
-                .take(perGroup)
-            // Show the section even with a single match — a lone "in your sweet
-            // spot" pick is still useful.
-            if (matches.isNotEmpty()) {
+            monthlyPick(matches, seed)?.let { pick ->
                 val reason = "because you love $favCacao% cacao"
-                val bars = matches.map { RecommendedBar(it, listOf(reason)) }
                 groups.add(
                     RecommendationGroup(
                         title = "BECAUSE YOU LOVE $favCacao% CACAO",
                         subtitle = "Bars in your sweet spot",
                         icon = "drop.fill",
                         reason = reason,
-                        bars = bars,
+                        bars = listOf(RecommendedBar(pick, listOf(reason))),
                     )
                 )
-                used.addAll(bars.map { it.id })
+                used.add(pick.id)
             }
         }
 
-        // ── Group 2: favourite origin ────────────────────────────────────────
+        // ── Category 2: favourite origin ─────────────────────────────────────
         if (favOrigin != null && favOrigin.isNotEmpty()) {
             val originNorm = normalize(favOrigin)
             val matches = pool
                 .filter { it.id !in used && normalize(it.origin) == originNorm }
                 .sortedByDescending { it.rating }
-                .take(perGroup)
-            if (matches.isNotEmpty()) {
+            monthlyPick(matches, seed)?.let { pick ->
                 val reason = "from $favOrigin — your top origin"
-                val bars = matches.map { RecommendedBar(it, listOf(reason)) }
                 val userOriginBars = userBars.filter { normalize(it.origin) == originNorm }
                 val userOriginAvg = if (userOriginBars.isEmpty()) 0.0
                 else userOriginBars.sumOf { it.rating } / userOriginBars.size
@@ -199,39 +256,37 @@ object Recommender {
                         subtitle = subtitle,
                         icon = "mappin.and.ellipse",
                         reason = reason,
-                        bars = bars,
+                        bars = listOf(RecommendedBar(pick, listOf(reason))),
                     )
                 )
-                used.addAll(bars.map { it.id })
+                used.add(pick.id)
             }
         }
 
-        // ── Group 3: most-tried maker ────────────────────────────────────────
+        // ── Category 3: most-tried maker ─────────────────────────────────────
         if (topBrand != null && topBrand.isNotEmpty()) {
             val brandNorm = normalize(canonicalBrand(topBrand, maps))
             val matches = pool
                 .filter { it.id !in used && normalize(canonicalBrand(it.brand, maps)) == brandNorm }
                 .sortedByDescending { it.rating }
-                .take(perGroup)
-            if (matches.isNotEmpty()) {
+            monthlyPick(matches, seed)?.let { pick ->
                 val reason = "new from $topBrand"
-                val bars = matches.map { RecommendedBar(it, listOf(reason)) }
                 groups.add(
                     RecommendationGroup(
                         title = "MAKERS YOU'VE EXPLORED",
                         subtitle = "More from $topBrand",
                         icon = "sparkles",
                         reason = reason,
-                        bars = bars,
+                        bars = listOf(RecommendedBar(pick, listOf(reason))),
                     )
                 )
-                used.addAll(bars.map { it.id })
+                used.add(pick.id)
             }
         }
 
-        // ── Group 4: tag overlap with top tasting notes ──────────────────────
+        // ── Category 4: tag overlap with top tasting notes ───────────────────
         if (topNotes.isNotEmpty()) {
-            val scored = pool
+            val noteMatches = pool
                 .filter { it.id !in used }
                 .mapNotNull { entry ->
                     val overlap = entry.tags.orEmpty().toSet().intersect(topNotes).size
@@ -241,19 +296,19 @@ object Recommender {
                     compareByDescending<Pair<DBCommunityEntry, Int>> { it.second }
                         .thenByDescending { it.first.rating }
                 )
-                .take(perGroup)
-            if (scored.size >= 2) {
+                .map { it.first }
+            monthlyPick(noteMatches, seed)?.let { pick ->
                 val reason = "similar to bars you rated highly"
-                val bars = scored.map { RecommendedBar(it.first, listOf(reason)) }
                 groups.add(
                     RecommendationGroup(
                         title = "SIMILAR TO BARS YOU LOVE",
                         subtitle = "Matching your top tasting notes",
                         icon = "star.fill",
                         reason = reason,
-                        bars = bars,
+                        bars = listOf(RecommendedBar(pick, listOf(reason))),
                     )
                 )
+                used.add(pick.id)
             }
         }
 

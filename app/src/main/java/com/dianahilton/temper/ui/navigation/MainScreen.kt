@@ -78,6 +78,7 @@ import com.dianahilton.temper.ui.home.HomeScreen
 import com.dianahilton.temper.ui.home.HomeViewModel
 import com.dianahilton.temper.ui.moderation.BarAffiliateManagementScreen
 import com.dianahilton.temper.ui.moderation.FlightManagementScreen
+import com.dianahilton.temper.ui.moderation.MergeReviewScreen
 import com.dianahilton.temper.ui.moderation.ModerationScreen
 import com.dianahilton.temper.ui.notifications.NotificationsScreen
 import com.dianahilton.temper.ui.pro.ProUpgradeScreen
@@ -149,6 +150,7 @@ fun MainScreen(
     var showBulkUpload by remember { mutableStateOf(false) }
     var showAffiliateMgmt by remember { mutableStateOf(false) }
     var showFlightMgmt by remember { mutableStateOf(false) }
+    var showMergeReview by remember { mutableStateOf(false) }
 
     // Transient "Saved offline — will sync…" banner driven by the offline queue (iOS
     // `DataManager.cloudError`). Auto-dismisses a few seconds after it appears.
@@ -335,6 +337,7 @@ fun MainScreen(
                 onBack = { showModeration = false },
                 onManageFlights = { showFlightMgmt = true },
                 onManageAffiliates = { showAffiliateMgmt = true },
+                onOpenMergeReview = { showMergeReview = true },
                 modifier = Modifier.absorbPointerInput(),
             )
         }
@@ -345,6 +348,10 @@ fun MainScreen(
         if (showFlightMgmt) {
             BackHandler(enabled = true) { showFlightMgmt = false }
             FlightManagementScreen(onBack = { showFlightMgmt = false }, modifier = Modifier.absorbPointerInput())
+        }
+        if (showMergeReview) {
+            BackHandler(enabled = true) { showMergeReview = false }
+            MergeReviewScreen(onBack = { showMergeReview = false }, modifier = Modifier.absorbPointerInput())
         }
         if (showNotifications) {
             BackHandler(enabled = true) { showNotifications = false }

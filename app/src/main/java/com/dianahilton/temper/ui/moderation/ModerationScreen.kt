@@ -54,6 +54,7 @@ fun ModerationScreen(
     onBack: () -> Unit,
     onManageFlights: () -> Unit,
     onManageAffiliates: () -> Unit,
+    onOpenMergeReview: () -> Unit,
     modifier: Modifier = Modifier,
     viewModel: ModerationViewModel = viewModel(),
 ) {
@@ -65,31 +66,17 @@ fun ModerationScreen(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
-            // Brand standardization
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                SectionLabel("Tools")
-                Row(
-                    Modifier.fillMaxWidth().cardStyle().noRippleClickable { viewModel.standardizeBrands() },
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Icon(Icons.Filled.AutoFixHigh, null, tint = Temper.colors.green, modifier = Modifier.size(20.dp))
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text("Standardize Brand Names", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Temper.colors.brown)
-                        Text("Merge brand spelling variants now (AI)", fontSize = 12.sp, color = Temper.colors.earth)
-                    }
-                    if (state.isStandardizing) CircularProgressIndicator(color = Temper.colors.green, modifier = Modifier.size(18.dp))
-                }
-                state.statusMessage?.let {
-                    Text(it, fontSize = 13.sp, color = Temper.colors.green)
-                }
-            }
-
-            // Catalog editors
+            // Catalog editors + standardization tools
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 SectionLabel("Catalog")
                 CatalogRow(Icons.Filled.Layers, "Tasting Flights", "Create and edit curated flights", onManageFlights)
                 CatalogRow(Icons.Filled.Link, "Bar Affiliates", "Manage Shop / purchase links", onManageAffiliates)
+                CatalogRow(
+                    Icons.Filled.AutoFixHigh,
+                    "Standardize & Review Merges",
+                    "Run AI standardization, then review merge suggestions",
+                    onOpenMergeReview,
+                )
             }
 
             // Reports

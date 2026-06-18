@@ -6,9 +6,11 @@ import com.dianahilton.temper.data.model.CanonicalMaps
 import com.dianahilton.temper.data.model.ChocolateBar
 import com.dianahilton.temper.data.model.ChocolateType
 import com.dianahilton.temper.data.model.DBCommunityEntry
+import com.dianahilton.temper.data.model.WishlistItem
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 import java.util.UUID
 
@@ -94,6 +96,59 @@ class RecommenderTest {
         assertFalse(Recommender.barKey("Friis-Holm", "Chuno Double Turned", 70, maps) in keys)
     }
 
+    @Test fun collapseToCanonicalMergesRatingTagsAndIdentity() {
+        val maps = CanonicalMaps(
+            bars = mapOf(
+                "friisholm|chuno double turned|70" to CanonicalBar("Friis-Holm", "Chuno Double Turned", 70),
+                "gross holm|chuno 70 double turned|70" to CanonicalBar("Friis-Holm", "Chuno Double Turned", 70),
+            ),
+        )
+        val candidates = listOf(
+            taggedEntry("Friis-Holm", "Chuno Double Turned", 70, 8.0, listOf("fruity", "nutty")),
+            taggedEntry("Gross Holm", "Chuno 70 double turned", 70, 9.0, listOf("nutty", "caramel")),
+        )
+        val collapsed = Recommender.collapseToCanonical(candidates, maps)
+        assertEquals(1, collapsed.size)
+        val e = collapsed.first()
+        // Canonical identity wins over either variant spelling.
+        assertEquals("Friis-Holm", e.brand)
+        assertEquals("Chuno Double Turned", e.name)
+        assertEquals(70, e.cacao)
+        // Rating is the MEAN of the pooled posts; tags are their UNION.
+        assertEquals(8.5, e.rating, 1e-9)
+        assertEquals(setOf("fruity", "nutty", "caramel"), e.tags?.toSet())
+    }
+
+    @Test fun wishlistedBarsAreExcludedFromRecommendations() {
+        val userBars = listOf(
+            sampleBar("Tony's", "Dark Milk", 70, "Belgium", 9.0),
+            sampleBar("Maker", "Nibs", 72, "Peru", 8.0),
+            sampleBar("Other", "Fruity", 68, "Ecuador", 8.0),
+        )
+        val wishlist = listOf(wishlistItem("Fresh", "Bar", 71, "Peru"))
+        val candidates = listOf(
+            communityEntry("Fresh", "Bar", 71, "Peru", 9.5), // wishlisted → must NOT be recommended
+            communityEntry("New", "Thing", 70, "Peru", 9.0),
+        )
+        val groups = Recommender.groupedRecommendations(candidates, userBars, wishlist = wishlist)
+        val keys = groups.flatMap { it.bars }.map { Recommender.barKey(it.entry.brand, it.entry.name, it.entry.cacao) }
+        assertFalse(Recommender.barKey("Fresh", "Bar", 71) in keys)
+    }
+
+    @Test fun monthlyPickRotatesDeterministicallyAndHandlesWrap() {
+        val pool = listOf(
+            communityEntry("A", "a", 70, "", 9.0),
+            communityEntry("B", "b", 70, "", 8.0),
+            communityEntry("C", "c", 70, "", 7.0),
+        )
+        assertEquals("A", Recommender.monthlyPick(pool, seed = 0)?.brand)
+        assertEquals("B", Recommender.monthlyPick(pool, seed = 1)?.brand)
+        assertEquals("C", Recommender.monthlyPick(pool, seed = 2)?.brand)
+        assertEquals("A", Recommender.monthlyPick(pool, seed = 3)?.brand) // wraps within pool
+        assertEquals("C", Recommender.monthlyPick(pool, seed = -1)?.brand) // negative-safe modulo
+        assertNull(Recommender.monthlyPick(emptyList(), seed = 5))
+    }
+
     // ── Fixtures ─────────────────────────────────────────────────────────────────
 
     private fun sampleBar(brand: String, name: String, cacao: Int, origin: String, rating: Double) =
@@ -107,5 +162,17 @@ class RecommenderTest {
         DBCommunityEntry(
             id = UUID.randomUUID().toString(), user_id = UUID.randomUUID().toString(),
             brand = brand, name = name, origin = origin, rating = rating, cacao = cacao,
+        )
+
+    private fun taggedEntry(brand: String, name: String, cacao: Int, rating: Double, tags: List<String>) =
+        DBCommunityEntry(
+            id = UUID.randomUUID().toString(), user_id = UUID.randomUUID().toString(),
+            brand = brand, name = name, rating = rating, cacao = cacao, tags = tags,
+        )
+
+    private fun wishlistItem(brand: String, name: String, cacao: Int, origin: String) =
+        WishlistItem(
+            id = UUID.randomUUID().toString(), brand = brand, name = name, cacao = cacao,
+            origin = origin, region = "", type = ChocolateType.DARK,
         )
 }

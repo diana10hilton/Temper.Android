@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.sp
 import com.dianahilton.temper.data.auth.AuthRepository
 import com.dianahilton.temper.data.model.AffiliateOffer
 import com.dianahilton.temper.data.model.DBBarAffiliate
+import com.dianahilton.temper.data.model.StandardizedBar
 import com.dianahilton.temper.data.repo.AffiliateRepository
 import com.dianahilton.temper.ui.components.GreenTopBar
 import com.dianahilton.temper.ui.components.TemperTextField
@@ -62,12 +63,13 @@ fun AddBarAffiliateScreen(
     onClose: () -> Unit,
     onSaved: () -> Unit,
     modifier: Modifier = Modifier,
+    prefill: StandardizedBar? = null,
 ) {
     val scope = rememberCoroutineScope()
-    var brand by remember { mutableStateOf(editing?.brand ?: "") }
-    var name by remember { mutableStateOf(editing?.name ?: "") }
-    var cacao by remember { mutableStateOf(editing?.cacao?.takeIf { it > 0 }?.toString() ?: "") }
-    var origin by remember { mutableStateOf(editing?.origin ?: "") }
+    var brand by remember { mutableStateOf(editing?.brand ?: prefill?.brand ?: "") }
+    var name by remember { mutableStateOf(editing?.name ?: prefill?.name ?: "") }
+    var cacao by remember { mutableStateOf((editing?.cacao ?: prefill?.cacao)?.takeIf { it > 0 }?.toString() ?: "") }
+    var origin by remember { mutableStateOf(editing?.origin ?: prefill?.origin ?: "") }
     var inclusions by remember { mutableStateOf(editing?.inclusions ?: "") }
     var makerOrigin by remember { mutableStateOf(editing?.maker_origin ?: "") }
     var affiliateURL by remember { mutableStateOf(editing?.affiliate_url ?: "") }

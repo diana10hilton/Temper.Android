@@ -215,6 +215,77 @@ data class TopBarOfMonth(
     val hasAffiliateLink: Boolean get() = !affiliate_url.isNullOrEmpty()
 }
 
+// ── Global bar stats (public.bar_stats view) ─────────────────────────────────
+
+/**
+ * Aggregated, standardized scores for one canonical bar across all public logs —
+ * the "global score" shown when a recommendation row is expanded. Detailed axis
+ * averages stay null until enough logs carry detailed scores; [avg_rating] and
+ * [times_logged] are always present. Decode-only; mirrors iOS `BarStats`.
+ */
+@Serializable
+data class BarStats(
+    val times_logged: Int = 0,
+    val avg_rating: Double? = null,
+    val avg_look: Double? = null,
+    val avg_aroma: Double? = null,
+    val avg_flavor: Double? = null,
+    val avg_texture: Double? = null,
+    val avg_finish: Double? = null,
+)
+
+/**
+ * One row of the standardized catalog (`bar_stats`) for the moderator affiliate
+ * picker: the canonical bar identity plus its community aggregates. Mirrors iOS
+ * `StandardizedBar`.
+ */
+@Serializable
+data class StandardizedBar(
+    val brand: String = "",
+    val name: String = "",
+    val cacao: Int = 0,
+    val origin: String? = null,
+    val times_logged: Int = 0,
+    val avg_rating: Double? = null,
+    val avg_look: Double? = null,
+    val avg_aroma: Double? = null,
+    val avg_flavor: Double? = null,
+    val avg_texture: Double? = null,
+    val avg_finish: Double? = null,
+) {
+    val id: String get() = "$brand|$name|$cacao"
+    val hasDetailedScores: Boolean
+        get() = listOf(avg_look, avg_aroma, avg_flavor, avg_texture, avg_finish).any { it != null }
+}
+
+/** Sort options for the moderator's standardized-bar browser. Mirrors iOS `StandardizedBarSort`. */
+enum class StandardizedBarSort(val label: String, val column: String, val ascending: Boolean) {
+    REVIEWS("Most reviewed", "times_logged", false),
+    RATING("Highest rated", "avg_rating", false),
+    BRAND("Brand A–Z", "brand", true),
+}
+
+/**
+ * A likely same-bar pair surfaced by `get_bar_merge_candidates` for moderator
+ * review. [canon_brand] is the lower/btrim key (used to dismiss); [brand] and
+ * [name_a]/[name_b] are display values (used to merge + render). Mirrors iOS
+ * `MergeCandidate`.
+ */
+@Serializable
+data class MergeCandidate(
+    val canon_brand: String = "",
+    val cacao: Int = 0,
+    val brand: String = "",
+    val name_a: String = "",
+    val name_b: String = "",
+    val logged_a: Int = 0,
+    val logged_b: Int = 0,
+    val rating_a: Double? = null,
+    val rating_b: Double? = null,
+) {
+    val id: String get() = "$canon_brand|$cacao|$name_a|$name_b"
+}
+
 // ── Canonical-bar catalog (bar_aliases) ──────────────────────────────────────
 
 /**
