@@ -21,26 +21,30 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Place
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.ShoppingBag
 import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.WaterDrop
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
@@ -53,10 +57,12 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil3.compose.AsyncImage
 import com.dianahilton.temper.data.model.AffiliateOffer
+import com.dianahilton.temper.data.model.BarStats
 import com.dianahilton.temper.data.model.DBCommunityEntry
 import com.dianahilton.temper.data.model.RecommendationGroup
 import com.dianahilton.temper.data.model.TastingFlight
 import com.dianahilton.temper.data.model.TopBarOfMonth
+import com.dianahilton.temper.ui.components.ScoreBreakdownView
 import com.dianahilton.temper.ui.theme.Temper
 import com.dianahilton.temper.ui.theme.noRippleClickable
 import java.time.LocalDate
@@ -105,14 +111,28 @@ fun DiscoverScreen(
             state.isLoading && !state.hasAnyContent -> LoadingState()
             !state.hasAnyContent -> EmptyState()
             else -> {
-                state.topBar?.let { top ->
-                    TopBarOfMonthCard(
-                        top = top,
-                        saved = recKey(top.brand, top.name) in state.savedKeys,
-                        onToggleSave = { viewModel.toggleWishlist(top.brand, top.name, top.cacao, "") },
-                        onShop = { openUrl(AffiliateOffer.forTopBar(top)?.affiliateURL) },
-                        modifier = Modifier.padding(horizontal = 20.dp),
-                    )
+                if (state.topBar != null || state.previousMonthBar != null) {
+                    Column(
+                        Modifier.padding(horizontal = 20.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        state.topBar?.let { top ->
+                            TopBarOfMonthCard(
+                                top = top,
+                                saved = recKey(top.brand, top.name) in state.savedKeys,
+                                onToggleSave = { viewModel.toggleWishlist(top.brand, top.name, top.cacao, "") },
+                                onShop = { openUrl(AffiliateOffer.forTopBar(top)?.affiliateURL) },
+                            )
+                        }
+                        // The month before, in a smaller secondary card just below.
+                        state.previousMonthBar?.let { prev ->
+                            PreviousMonthBarCard(
+                                top = prev,
+                                saved = recKey(prev.brand, prev.name) in state.savedKeys,
+                                onToggleSave = { viewModel.toggleWishlist(prev.brand, prev.name, prev.cacao, "") },
+                            )
+                        }
+                    }
                 }
 
                 RecommendedSection(state, viewModel, openUrl)
@@ -182,26 +202,43 @@ private fun RecommendationGroupView(
                 val key = recKey(rec.entry.brand, rec.entry.name)
                 RecommendationRow(
                     entry = rec.entry,
-                    icon = sfToIcon(group.icon),
-                    reason = group.reason,
                     saved = key in savedKeys,
                     onToggleSave = { viewModel.toggleWishlist(rec.entry.brand, rec.entry.name, rec.entry.cacao, rec.entry.origin) },
                     onShop = { openUrl(AffiliateOffer.forCommunityEntry(rec.entry)?.affiliateURL) },
+                    loadStats = { viewModel.loadGlobalStats(it) },
                 )
             }
         }
     }
 }
 
+/**
+ * One recommended bar. Tapping the row expands it to reveal the bar's GLOBAL
+ * (community-aggregate) score from `bar_stats`, fetched lazily on first expand
+ * via [loadStats]. The per-bar rating number and the "because you love…" reason
+ * pill are intentionally gone — the group header already states the reason.
+ */
 @Composable
 private fun RecommendationRow(
     entry: DBCommunityEntry,
-    icon: ImageVector,
-    reason: String,
     saved: Boolean,
     onToggleSave: () -> Unit,
     onShop: () -> Unit,
+    loadStats: suspend (DBCommunityEntry) -> BarStats?,
 ) {
+    var expanded by remember { mutableStateOf(false) }
+    var stats by remember { mutableStateOf<BarStats?>(null) }
+    var loading by remember { mutableStateOf(false) }
+
+    // Fetch the global score once, the first time the row is expanded.
+    LaunchedEffect(expanded) {
+        if (expanded && stats == null && !loading) {
+            loading = true
+            stats = loadStats(entry)
+            loading = false
+        }
+    }
+
     Column(
         Modifier
             .fillMaxWidth()
@@ -211,7 +248,12 @@ private fun RecommendationRow(
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        // Tapping the header row toggles the expanded global-score panel; the save
+        // button's own clickable consumes its taps so it doesn't also toggle.
+        Row(
+            Modifier.fillMaxWidth().noRippleClickable { expanded = !expanded },
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
             BarPlaceholderTile(
                 entry.brand, entry.name, entry.cacao, entry.photo_url,
                 modifier = Modifier.size(88.dp).clip(RoundedCornerShape(12.dp)),
@@ -225,7 +267,10 @@ private fun RecommendationRow(
                 }
             }
             Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(formatRating(entry.rating), fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Temper.colors.orange)
+                Icon(
+                    if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown, null,
+                    tint = Temper.colors.earth.copy(alpha = 0.6f), modifier = Modifier.size(20.dp),
+                )
                 Box(
                     Modifier
                         .size(40.dp)
@@ -234,32 +279,55 @@ private fun RecommendationRow(
                         .noRippleClickable(onToggleSave),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(if (saved) Icons.Filled.Check else Icons.Filled.Bookmark, null, tint = Color.White, modifier = Modifier.size(18.dp))
+                    Icon(if (saved) Icons.Filled.Check else Icons.Filled.Add, null, tint = Color.White, modifier = Modifier.size(18.dp))
                 }
             }
         }
-        Box(Modifier.fillMaxWidth().height(0.5.dp).background(Temper.colors.border))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            ReasonChip(icon, reason)
-            Spacer(Modifier.weight(1f))
-            if (!entry.affiliate_url.isNullOrEmpty()) ShopChip(onShop)
+        if (expanded) {
+            Box(Modifier.fillMaxWidth().height(0.5.dp).background(Temper.colors.border))
+            GlobalScorePanel(stats, loading)
+        }
+        if (!entry.affiliate_url.isNullOrEmpty()) {
+            Box(Modifier.fillMaxWidth().height(0.5.dp).background(Temper.colors.border))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Spacer(Modifier.weight(1f))
+                ShopChip(onShop)
+            }
         }
     }
 }
 
+/** Expanded panel: the bar's GLOBAL community-aggregate score + per-axis breakdown
+ *  (from `bar_stats`). The axis breakdown self-hides when no logs carry detailed
+ *  scores; the overall score + rating count always show. Mirrors iOS `globalScoreSection`. */
 @Composable
-private fun ReasonChip(icon: ImageVector, reason: String) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
-        modifier = Modifier
-            .clip(CircleShape)
-            .background(Temper.colors.pageBg)
-            .border(1.dp, Temper.colors.border, CircleShape)
-            .padding(horizontal = 10.dp, vertical = 5.dp),
-    ) {
-        Icon(icon, null, tint = Temper.colors.earth, modifier = Modifier.size(10.dp))
-        Text(reason, fontSize = 11.sp, fontWeight = FontWeight.Medium, color = Temper.colors.earth, maxLines = 1, overflow = TextOverflow.Ellipsis)
+private fun GlobalScorePanel(stats: BarStats?, loading: Boolean) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        when {
+            loading && stats == null -> Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                CircularProgressIndicator(color = Temper.colors.green, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                Text("Loading community scores…", fontSize = 12.sp, color = Temper.colors.earth)
+            }
+            stats != null -> {
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Text("GLOBAL SCORE", fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp, color = Temper.colors.green)
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        "${stats.times_logged} ${if (stats.times_logged == 1) "rating" else "ratings"}",
+                        fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Temper.colors.earth,
+                    )
+                }
+                Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(stats.avg_rating?.let { formatRating(it) } ?: "—", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = Temper.colors.orange)
+                    Text("/ 10", fontSize = 13.sp, color = Temper.colors.earth)
+                }
+                ScoreBreakdownView(stats.avg_look, stats.avg_aroma, stats.avg_flavor, stats.avg_texture, stats.avg_finish)
+            }
+            else -> Text("No community scores yet.", fontSize = 12.sp, color = Temper.colors.earth)
+        }
     }
 }
 
@@ -414,6 +482,64 @@ private fun TopBarOfMonthCard(
                     Text("Shop this bar", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
                 }
             }
+        }
+    }
+}
+
+/**
+ * Compact companion to [TopBarOfMonthCard] showing the month-before's winner.
+ * Like the hero it surfaces only bar-level aggregates (no individual rater's
+ * photo) — a gradient + star tile stands in for imagery. Mirrors iOS
+ * `PreviousMonthBarCard`.
+ */
+@Composable
+private fun PreviousMonthBarCard(
+    top: TopBarOfMonth,
+    saved: Boolean,
+    onToggleSave: () -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(Temper.colors.card)
+            .border(1.dp, Temper.colors.border, RoundedCornerShape(16.dp))
+            .padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Box(
+            Modifier
+                .size(64.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(Brush.verticalGradient(listOf(Color(0xFF2D4A35), Color(0xFF0A1A0F)))),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(Icons.Filled.Star, null, tint = Temper.colors.orange, modifier = Modifier.size(22.dp))
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(prevMonthEyebrow(top.month_start), fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp, color = Temper.colors.orange, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(top.name, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = Temper.colors.brown, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(top.brand, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Temper.colors.earth, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (top.cacao > 0) Text("${top.cacao}%", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Temper.colors.earth)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Icon(Icons.Filled.Star, null, tint = Temper.colors.orange, modifier = Modifier.size(10.dp))
+                    Text(formatRating(top.avg_rating), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Temper.colors.orange)
+                }
+                Text("${top.post_count} ${if (top.post_count == 1) "rating" else "ratings"}", fontSize = 11.sp, color = Temper.colors.earth)
+            }
+        }
+        Box(
+            Modifier
+                .size(38.dp)
+                .clip(CircleShape)
+                .background(if (saved) Temper.colors.orange.copy(alpha = 0.12f) else Temper.colors.orange)
+                .then(if (saved) Modifier.border(1.2.dp, Temper.colors.orange, CircleShape) else Modifier)
+                .noRippleClickable(onToggleSave),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(if (saved) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder, null, tint = if (saved) Temper.colors.orange else Color.White, modifier = Modifier.size(14.dp))
         }
     }
 }
@@ -584,13 +710,6 @@ private fun recKey(brand: String, name: String): String =
 
 private fun formatRating(value: Double): String = String.format(Locale.US, "%.1f", value)
 
-private fun sfToIcon(sf: String): ImageVector = when (sf) {
-    "drop.fill" -> Icons.Filled.WaterDrop
-    "mappin.and.ellipse" -> Icons.Filled.Place
-    "star.fill" -> Icons.Filled.Star
-    else -> Icons.Filled.AutoAwesome
-}
-
 /** Deterministic chocolate-toned gradient per bar (mirrors iOS `tintColors`). */
 private fun tileColors(brand: String, name: String): List<Color> {
     val palette = listOf(
@@ -609,4 +728,12 @@ private fun monthBadge(monthStart: String?): String {
         runCatching { LocalDate.parse(it).format(DateTimeFormatter.ofPattern("MMMM", Locale.US)).uppercase() }.getOrNull()
     }
     return if (month.isNullOrEmpty()) "BAR OF THE MONTH" else "BAR OF THE MONTH · $month"
+}
+
+/** Eyebrow for the compact previous-month card: the aggregated month, or "PREVIOUSLY". */
+private fun prevMonthEyebrow(monthStart: String?): String {
+    val month = monthStart?.let {
+        runCatching { LocalDate.parse(it).format(DateTimeFormatter.ofPattern("MMMM", Locale.US)).uppercase() }.getOrNull()
+    }
+    return if (month.isNullOrEmpty()) "PREVIOUSLY" else "BAR OF THE MONTH · $month"
 }

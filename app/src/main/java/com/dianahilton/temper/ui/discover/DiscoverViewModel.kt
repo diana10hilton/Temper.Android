@@ -5,9 +5,11 @@ import androidx.lifecycle.viewModelScope
 import com.dianahilton.temper.data.auth.AuthRepository
 import com.dianahilton.temper.data.discover.Recommender
 import com.dianahilton.temper.data.model.BarAliasRow
+import com.dianahilton.temper.data.model.BarStats
 import com.dianahilton.temper.data.model.CanonicalBar
 import com.dianahilton.temper.data.model.CanonicalMaps
 import com.dianahilton.temper.data.model.ChocolateType
+import com.dianahilton.temper.data.model.DBCommunityEntry
 import com.dianahilton.temper.data.model.RecommendationGroup
 import com.dianahilton.temper.data.model.TastingFlight
 import com.dianahilton.temper.data.model.TopBarOfMonth
@@ -30,6 +32,8 @@ import java.util.UUID
 data class DiscoverUiState(
     val isLoading: Boolean = true,
     val topBar: TopBarOfMonth? = null,
+    /** The month-before's winner, shown in a smaller card below the hero (months_ago=2). */
+    val previousMonthBar: TopBarOfMonth? = null,
     val flights: List<TastingFlight> = emptyList(),
     val groups: List<RecommendationGroup> = emptyList(),
     val isColdStart: Boolean = false,
@@ -37,7 +41,8 @@ data class DiscoverUiState(
     val savedKeys: Set<String> = emptySet(),
 ) {
     val hasAnyContent: Boolean
-        get() = groups.isNotEmpty() || isColdStart || topBar != null || flights.isNotEmpty()
+        get() = groups.isNotEmpty() || isColdStart || topBar != null ||
+            previousMonthBar != null || flights.isNotEmpty()
 }
 
 /**
@@ -52,6 +57,9 @@ class DiscoverViewModel : ViewModel() {
     val state: StateFlow<DiscoverUiState> = _state.asStateFlow()
 
     private var wishlist: List<WishlistItem> = emptyList()
+    /** Canonical-bar catalog from the last [load]; reused to resolve a recommended
+     *  bar's identity before fetching its global score (see [loadGlobalStats]). */
+    private var maps: CanonicalMaps = CanonicalMaps()
 
     init { load() }
 
@@ -64,7 +72,8 @@ class DiscoverViewModel : ViewModel() {
         viewModelScope.launch {
             runCatching {
                 coroutineScope {
-                    val topD = async { runCatching { DiscoverRepository.fetchTopBarOfMonth() }.getOrNull() }
+                    val topD = async { runCatching { DiscoverRepository.fetchTopBarOfMonth(monthsAgo = 1) }.getOrNull() }
+                    val prevD = async { runCatching { DiscoverRepository.fetchTopBarOfMonth(monthsAgo = 2) }.getOrNull() }
                     val flightsD = async { runCatching { DiscoverRepository.fetchTastingFlights() }.getOrDefault(emptyList()) }
                     val candidatesD = async { runCatching { FeedRepository.fetchRecommendableCommunityBars() }.getOrDefault(emptyList()) }
                     val aliasesD = async { runCatching { DiscoverRepository.fetchBarAliases() }.getOrDefault(emptyList()) }
@@ -72,17 +81,18 @@ class DiscoverViewModel : ViewModel() {
                     val wishD = async { runCatching { WishlistRepository.fetchWishlist(userId) }.getOrDefault(emptyList()) }
 
                     val userBars = barsD.await()
-                    val maps = foldCanonical(aliasesD.await())
+                    maps = foldCanonical(aliasesD.await())
+                    wishlist = wishD.await()
                     val groups = Recommender.groupedRecommendations(
                         candidates = candidatesD.await(),
                         userBars = userBars,
-                        perGroup = 2,
+                        wishlist = wishlist,
                         maps = maps,
                     )
-                    wishlist = wishD.await()
                     DiscoverUiState(
                         isLoading = false,
                         topBar = topD.await(),
+                        previousMonthBar = prevD.await(),
                         flights = flightsD.await(),
                         groups = groups,
                         isColdStart = userBars.size < Recommender.minBarsForPersonalization,
@@ -127,6 +137,23 @@ class DiscoverViewModel : ViewModel() {
                     }
             }
         }
+    }
+
+    /**
+     * Global community-aggregate score for one recommended bar, fetched lazily from
+     * the `bar_stats` view when its row is expanded. Resolves the raw identity to
+     * its canonical bar (via the loaded [maps]) then to the view's `lower(btrim(...))`
+     * key form. Mirrors iOS `RecommendationRow.loadStats`.
+     */
+    suspend fun loadGlobalStats(entry: DBCommunityEntry): BarStats? {
+        val canon = Recommender.canonicalBar(entry.brand, entry.name, entry.cacao, maps)
+        return runCatching {
+            DiscoverRepository.fetchBarStats(
+                canonBrand = canon.brand.trim().lowercase(),
+                canonName = canon.name.trim().lowercase(),
+                cacao = canon.cacao,
+            )
+        }.getOrNull()
     }
 
     /** Fold approved `bar_aliases` rows into the lookup maps the [Recommender] uses
